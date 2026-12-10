@@ -6,44 +6,74 @@ import {
   getAllFeldkampagnen,
   createFeldkampagne,
   deleteFeldkampagne,
+  closeFeldkampagne,
+  countOffeneAufnahmen,
+  renameFeldkampagne,
+  reopenFeldkampagneIfClosed,
   type Feldkampagne,
 } from "@/lib/db/feldkampagneQueries";
-import { exportKampagneAsZip } from "@/lib/io/csvExport";
-import { HelpButton, useInstruction } from "@/components/ui/Instruction";
 import { KA6_NOTICE } from "@/data/ka6Notice";
+import { exportKampagneAsZip } from "@/lib/io/csvExport";
+import { pickAndImportCampaignZip } from "@/lib/io/zipImport";
+import { pickAndImportGpx } from "@/lib/io/gpxImport";
+import { HelpButton, useInstruction } from "@/components/ui/Instruction";
 import Button from "@/components/ui/Button";
-import Dialog, { ConfirmDialog } from "@/components/ui/Dialog";
+import {
+  ConfirmDialog,
+  MenuDialog,
+  TextInputDialog,
+  type MenuItem,
+} from "@/components/ui/Dialog";
 import NavRow from "@/components/ui/NavRow";
 import StatusBadge from "@/components/ui/StatusBadge";
-import TextField from "@/components/ui/TextField";
+import { useMenuTarget } from "@/hooks/useMenuTarget";
 import { formatDate } from "@/lib/formatDate";
-import { fontSize, spacing } from "@/styles/theme";
+import { count } from "@/lib/text";
+import { spacing } from "@/styles/theme";
 
 const INSTRUCTION =
-  "Erstelle eine neue Kampagne. Innerhalb der Kampagne kannst du mehrere Bodenaufnahmen erstellen und in diesen deine erhobenen Daten eintragen. Die Daten werden automatisch gespeichert. Am Ende kannst du sowohl einzelne Aufnahmen als auch die gesamte Kampagne als ZIP exportieren. Diese Datei enthält zwei CSV-Dateien mit den Aufnahme- und Horizontdaten.\n\n" +
-  'Mit „Standort verfolgen" in einer Kampagne werden Aufnahmen in deiner Nähe (unter 5 m) grün hervorgehoben und ihre Distanz wird angezeigt. Über „Ort finden" in einer Aufnahme weisen dir ein Kompasspfeil und die Entfernung den Weg zu ihren Koordinaten.\n\n' +
+  "Über „Kampagne starten oder laden“ beginnst du eine neue, leere Kampagne, lädst eine geplante Kampagne (Wegpunkte aus einer GPX-Datei, eine Aufnahme je Wegpunkt) oder setzt eine exportierte Kampagne (ZIP-Datei) fort. Innerhalb der Kampagne kannst du mehrere Bodenaufnahmen erstellen und in diesen deine erhobenen Daten eintragen. Die Daten werden automatisch gespeichert. Am Ende kannst du sowohl einzelne Aufnahmen als auch die gesamte Kampagne als ZIP exportieren. Diese Datei enthält CSV-Dateien mit den Kampagnen-, Aufnahme- und Horizontdaten.\n\n" +
+  "Langes Drücken auf eine Kampagne oder Aufnahme öffnet ein Menü zum Umbenennen, Abschließen bzw. Wieder öffnen und Löschen.\n\n" +
+  "Mit „Standort verfolgen“ in einer Kampagne werden Aufnahmen in deiner Nähe (unter 5 m) grün hervorgehoben und ihre Distanz wird angezeigt. Über „Ort finden“ in einer Aufnahme weisen dir ein Kompasspfeil und die Entfernung den Weg zu ihren Koordinaten.\n\n" +
   KA6_NOTICE;
+
+/** The message of a thrown error without the "Error: " prefix. */
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
 
 /**
  * Feldkampagnen overview screen.
- * Lists all campaigns with their status badge; long-pressing a row opens a delete confirmation.
- * The "Neue Kampagne" button opens a creation modal and navigates directly into the new campaign.
+ * Lists all campaigns with their status badge; long-pressing a row opens a
+ * menu (Umbenennen / Abschließen or Wieder öffnen / Löschen). "Kampagne
+ * starten oder laden" creates an empty campaign or imports one from a GPX or
+ * ZIP file, then navigates into it.
  */
 export default function FeldkampagnenScreen() {
   // Full list of campaigns, reloaded on every focus to reflect changes from child screens
   const [kampagnen, setKampagnen] = useState<Feldkampagne[]>([]);
   const instruction = useInstruction("mappingDontShowAgain", INSTRUCTION);
   const [exportingId, setExportingId] = useState<number | null>(null);
-  // Controls visibility of the "create campaign" input modal
+  // Whether the "Kampagne starten oder laden" menu is open
+  const [startMenuOpen, setStartMenuOpen] = useState(false);
+  // Whether the name dialog for a new, empty campaign is open
   const [creating, setCreating] = useState(false);
-  // Bound to the name input inside the create modal
-  const [newName, setNewName] = useState("");
+  // Import in progress (picker + reconstruction); drives the button spinner
+  const [importing, setImporting] = useState(false);
+  // Campaign whose long-press menu is open
+  const menu = useMenuTarget<Feldkampagne>();
+  // Campaign being renamed; non-null opens the name dialog
+  const [renameTarget, setRenameTarget] = useState<Feldkampagne | null>(null);
+  // Campaign queued for deletion; non-null triggers the confirmation dialog
+  const [deleteTarget, setDeleteTarget] = useState<Feldkampagne | null>(null);
+  // Campaign to close that still has open Aufnahmen; non-null shows the warning
+  const [closeTarget, setCloseTarget] = useState<{
+    kampagne: Feldkampagne;
+    offene: number;
+  } | null>(null);
 
-  useFocusEffect(
-    useCallback(() => {
-      setKampagnen(getAllFeldkampagnen());
-    }, []),
-  );
+  const reload = useCallback(() => setKampagnen(getAllFeldkampagnen()), []);
+  useFocusEffect(reload);
 
   /** Exports a Feldkampagne as a ZIP and opens the system share dialog. */
   const handleExport = async (item: Feldkampagne) => {
@@ -57,29 +87,127 @@ export default function FeldkampagnenScreen() {
     }
   };
 
-  /**
-   * Creates a new Feldkampagne with the current name, then navigates to its detail screen.
-   * No-ops if the name is empty.
-   */
-  const handleCreate = () => {
-    const name = newName.trim();
-    if (!name) return;
+  /** Creates an empty Feldkampagne, then navigates to its detail screen. */
+  const handleCreate = (name: string) => {
     const id = createFeldkampagne(name);
     setCreating(false);
-    setNewName("");
     router.push(`/mapping/kampagne/${id}`);
   };
 
-  /** Closes the create modal and resets the name input without creating anything. */
-  const handleCancel = () => {
-    setCreating(false);
-    setNewName("");
+  /**
+   * Runs a file import (GPX or ZIP): navigates into the new campaign and
+   * reports the result. No-ops on cancel; alerts on failure.
+   */
+  const runImport = async (
+    pick: () => Promise<{ campaignId: number; message: string } | null>,
+  ) => {
+    setStartMenuOpen(false);
+    try {
+      setImporting(true);
+      const result = await pick();
+      if (!result) return; // cancelled
+      router.push(`/mapping/kampagne/${result.campaignId}`);
+      Alert.alert("Import abgeschlossen", result.message);
+    } catch (e) {
+      Alert.alert("Import fehlgeschlagen", errorMessage(e));
+    } finally {
+      setImporting(false);
+    }
   };
 
-  // The campaign queued for deletion; non-null triggers the confirmation modal
-  const [deleteTarget, setDeleteTarget] = useState<Feldkampagne | null>(null);
+  /** Planned campaign: one Aufnahme per GPX waypoint. */
+  const importGpx = () =>
+    runImport(async () => {
+      const result = await pickAndImportGpx();
+      return (
+        result && {
+          campaignId: result.campaignId,
+          message: `${count(result.count, "Wegpunkt", "Wegpunkte")} importiert.`,
+        }
+      );
+    });
 
-  const handleDelete = (item: Feldkampagne) => setDeleteTarget(item);
+  /** Started campaign: reconstructs a previously exported ZIP. */
+  const importZip = () =>
+    runImport(async () => {
+      const result = await pickAndImportCampaignZip();
+      if (!result) return null;
+      let message = `${count(result.aufnahmen, "Aufnahme", "Aufnahmen")}, ${count(result.horizonte, "Horizont", "Horizonte")} importiert.`;
+      if (result.skippedHorizonte > 0) {
+        message += `\n\n${count(result.skippedHorizonte, "Horizont", "Horizonte")} ohne zugehörige Aufnahme übersprungen.`;
+      }
+      return { campaignId: result.campaignId, message };
+    });
+
+  const startItems: MenuItem[] = [
+    {
+      label: "Neue Kampagne",
+      description: "Leer beginnen",
+      icon: "add",
+      onPress: () => {
+        setStartMenuOpen(false);
+        setCreating(true);
+      },
+    },
+    {
+      label: "Geplante Kampagne",
+      description: "Wegpunkte aus GPX-Datei laden",
+      icon: "map-outline",
+      onPress: importGpx,
+    },
+    {
+      label: "Begonnene Kampagne",
+      description: "Exportierte Kampagne aus ZIP-Datei laden",
+      icon: "folder-open-outline",
+      onPress: importZip,
+    },
+  ];
+
+  /** Closes a campaign; warns first when Aufnahmen are still open. */
+  const handleClose = (kampagne: Feldkampagne) => {
+    const offene = countOffeneAufnahmen(kampagne.id);
+    if (offene > 0) {
+      setCloseTarget({ kampagne, offene });
+    } else {
+      closeFeldkampagne(kampagne.id);
+      reload();
+    }
+  };
+
+  /** Long-press menu of the campaign `k`; every item closes the menu first. */
+  const rowMenuItems = (k: Feldkampagne): MenuItem[] => {
+    const run = (action: () => void) => () => {
+      menu.close();
+      action();
+    };
+    return [
+      {
+        label: "Umbenennen",
+        icon: "create-outline",
+        onPress: run(() => setRenameTarget(k)),
+      },
+      k.status === "abgeschlossen"
+        ? {
+            label: "Wieder öffnen",
+            icon: "lock-open-outline",
+            onPress: run(() => {
+              reopenFeldkampagneIfClosed(k.id);
+              reload();
+            }),
+          }
+        : {
+            label: "Abschließen",
+            icon: "checkmark-done",
+            onPress: run(() => handleClose(k)),
+          },
+      {
+        label: "Löschen",
+        icon: "trash-outline",
+        variant: "danger",
+        onPress: run(() => setDeleteTarget(k)),
+      },
+    ];
+  };
 
   /**
    * Permanently deletes the target campaign (and all its Aufnahmen + Horizonte via CASCADE),
@@ -88,7 +216,7 @@ export default function FeldkampagnenScreen() {
   const confirmDelete = () => {
     if (!deleteTarget) return;
     deleteFeldkampagne(deleteTarget.id);
-    setKampagnen(getAllFeldkampagnen());
+    reload();
     setDeleteTarget(null);
   };
 
@@ -110,7 +238,7 @@ export default function FeldkampagnenScreen() {
             subtitle={formatDate(item.erstellt_am)}
             badge={<StatusBadge status={item.status} />}
             onPress={() => router.push(`/mapping/kampagne/${item.id}`)}
-            onLongPress={() => handleDelete(item)}
+            onLongPress={() => menu.show(item)}
             action={{
               label: "ZIP",
               accessibilityLabel: "Kampagne als ZIP exportieren",
@@ -123,40 +251,66 @@ export default function FeldkampagnenScreen() {
 
       <View style={[styles.bottomBar, localStyles.row]}>
         <Button
-          title="Neue Kampagne"
+          title="Kampagne starten oder laden"
           icon="add"
           variant="outline"
           style={localStyles.grow}
-          onPress={() => setCreating(true)}
+          loading={importing}
+          onPress={() => setStartMenuOpen(true)}
         />
         <HelpButton onPress={instruction.show} />
       </View>
 
-      <Dialog visible={creating} onClose={handleCancel} title="Neue Kampagne">
-        <TextField
-          style={localStyles.nameInput}
-          placeholder="Kampagnenname"
-          value={newName}
-          onChangeText={setNewName}
-          autoFocus
-          returnKeyType="done"
-          onSubmitEditing={handleCreate}
-        />
-        <View style={localStyles.row}>
-          <Button
-            title="Erstellen"
-            style={localStyles.grow}
-            onPress={handleCreate}
-            disabled={!newName.trim()}
-          />
-          <Button
-            title="Abbrechen"
-            variant="neutral"
-            style={localStyles.grow}
-            onPress={handleCancel}
-          />
-        </View>
-      </Dialog>
+      <MenuDialog
+        visible={startMenuOpen}
+        title="Kampagne starten oder laden"
+        items={startItems}
+        onClose={() => setStartMenuOpen(false)}
+      />
+
+      <TextInputDialog
+        visible={creating}
+        title="Neue Kampagne"
+        placeholder="Kampagnenname"
+        confirmLabel="Erstellen"
+        onSubmit={handleCreate}
+        onCancel={() => setCreating(false)}
+      />
+
+      <MenuDialog
+        visible={menu.open}
+        title={menu.target?.name ?? ""}
+        items={menu.target ? rowMenuItems(menu.target) : []}
+        onClose={menu.close}
+      />
+
+      <TextInputDialog
+        visible={renameTarget !== null}
+        title="Kampagne umbenennen"
+        initialValue={renameTarget?.name}
+        placeholder="Kampagnenname"
+        confirmLabel="Umbenennen"
+        onSubmit={(name) => {
+          if (renameTarget) renameFeldkampagne(renameTarget.id, name);
+          setRenameTarget(null);
+          reload();
+        }}
+        onCancel={() => setRenameTarget(null)}
+      />
+
+      <ConfirmDialog
+        visible={closeTarget !== null}
+        title="Offene Aufnahmen"
+        message={`${count(closeTarget?.offene ?? 0, "Aufnahme ist", "Aufnahmen sind")} noch offen. Kampagne trotzdem abschließen?`}
+        confirmLabel="Trotzdem abschließen"
+        tone="warning"
+        onConfirm={() => {
+          if (closeTarget) closeFeldkampagne(closeTarget.kampagne.id);
+          setCloseTarget(null);
+          reload();
+        }}
+        onCancel={() => setCloseTarget(null)}
+      />
 
       <ConfirmDialog
         visible={deleteTarget !== null}
@@ -178,8 +332,5 @@ const localStyles = StyleSheet.create({
   },
   grow: {
     flex: 1,
-  },
-  nameInput: {
-    fontSize: fontSize.lg,
   },
 });

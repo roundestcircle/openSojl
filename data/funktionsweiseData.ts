@@ -38,7 +38,7 @@ export const FUNKTIONSWEISE_SECTIONS: FunktionsweiseSection[] = [
       {
         title: "Import",
         description:
-          "Begonnene Kampagne (ZIP): Eine zuvor von der App exportierte ZIP-Datei (aufnahmen.csv + horizonte.csv) wird als neue Kampagne mit allen Aufnahmen und Horizonten wieder eingelesen. Der Import läuft in einer einzigen Datenbank-Transaktion, eine fehlerhafte Datei hinterlässt also keine halb importierten Daten. Geplante Kampagne (GPX): Aus jedem Wegpunkt (<wpt>) einer GPX-Datei wird eine leere Aufnahme mit GPS- und UTM-Koordinaten und dem Wegpunktnamen angelegt. Routen und Tracks werden ignoriert, Wegpunkte ohne gültige Koordinaten übersprungen.",
+          "Beide Importe findest du unter Kartierung → „Kampagne starten oder laden“. Begonnene Kampagne (ZIP): Eine zuvor von der App exportierte ZIP-Datei (aufnahmen.csv + horizonte.csv) wird als neue Kampagne mit allen Aufnahmen und Horizonten wieder eingelesen. Der Import läuft in einer einzigen Datenbank-Transaktion, eine fehlerhafte Datei hinterlässt also keine halb importierten Daten. Geplante Kampagne (GPX): Aus jedem Wegpunkt (<wpt>) einer GPX-Datei wird eine leere Aufnahme mit GPS- und UTM-Koordinaten und dem Wegpunktnamen als Name angelegt. Routen und Tracks werden ignoriert, Wegpunkte ohne gültige Koordinaten übersprungen.",
       },
     ],
   },

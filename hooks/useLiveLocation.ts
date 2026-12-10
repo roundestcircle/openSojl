@@ -37,7 +37,7 @@ type Options = {
    */
   headingThresholdDeg?: number;
   /** Called once when starting fails (`denied` / `error`). */
-  onError?: (status: "denied" | "error", message: string) => void;
+  onError?: (status: LocationFailure, message: string) => void;
 };
 
 const IDLE: LiveLocation = {
@@ -52,6 +52,24 @@ export const LOCATION_DENIED_MESSAGE =
   "Standortzugriff wurde verweigert. Bitte erlaube den Zugriff in den Einstellungen.";
 export const LOCATION_ERROR_MESSAGE =
   "Standort nicht verfügbar. Bitte GPS bzw. Ortungsdienste einschalten und erneut versuchen.";
+
+export type LocationFailure = "denied" | "error";
+
+/**
+ * Title and text of the message shown when location fails. Every location
+ * feature (Standort verfolgen, Ort finden, GPS in Standortdaten) shows these
+ * in a `MessageDialog`, so the user always sees the same message.
+ */
+export const LOCATION_FAILURE: Record<
+  LocationFailure,
+  { title: string; message: string }
+> = {
+  denied: {
+    title: "Standortzugriff verweigert",
+    message: LOCATION_DENIED_MESSAGE,
+  },
+  error: { title: "Standort nicht verfügbar", message: LOCATION_ERROR_MESSAGE },
+};
 
 /**
  * Live device position and compass heading while `enabled` is true.
@@ -70,7 +88,7 @@ export function useLiveLocation(
 ): LiveLocation {
   const [state, setState] = useState<LiveLocation>(STARTING);
   const reportError = useEffectEvent(
-    (status: "denied" | "error", message: string) => onError?.(status, message),
+    (status: LocationFailure, message: string) => onError?.(status, message),
   );
 
   useEffect(() => {
@@ -82,7 +100,7 @@ export function useLiveLocation(
     // Smoothed heading accumulator, independent of the (thresholded) state.
     let smoothed: number | null = null;
 
-    const fail = (status: "denied" | "error", message: string) => {
+    const fail = (status: LocationFailure, message: string) => {
       if (cancelled) return;
       setState({ ...IDLE, status, error: message });
       reportError(status, message);

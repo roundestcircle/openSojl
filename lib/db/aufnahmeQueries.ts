@@ -67,17 +67,18 @@ export { STANDORT_REQUIRED_FOR_VOLLSTAENDIG } from "@/lib/db/status";
 type NewAufnahmeLocation = {
   lat: number;
   lon: number;
-  name: string | null;
   /** Höhe ü. NN in m (GPX `<ele>`), null when unknown. */
   mUeNN: number | null;
 };
 
 /**
  * Inserts an Aufnahme into a Feldkampagne, numbered after the current last one,
- * optionally at a known location. Returns the new aufnahme id.
+ * optionally at a known location. Without a name it is called "Aufnahme <nummer>".
+ * Returns the new aufnahme id.
  */
 function insertAufnahme(
   feldkampagneId: number,
+  name: string | null,
   location: NewAufnahmeLocation | null,
 ): number {
   const utm = location ? latLonToUTM(location.lat, location.lon) : null;
@@ -87,10 +88,12 @@ function insertAufnahme(
     `INSERT INTO aufnahmen
        (status, feldkampagne_id, nummer, name,
         gps_lat, gps_lon, utm_easting, utm_northing, utm_zone, m_ue_nn)
-     SELECT 'offen', ?, COALESCE(MAX(nummer), 0) + 1, ?, ?, ?, ?, ?, ?, ?
+     SELECT 'offen', ?, COALESCE(MAX(nummer), 0) + 1,
+            COALESCE(?, 'Aufnahme ' || (COALESCE(MAX(nummer), 0) + 1)),
+            ?, ?, ?, ?, ?, ?
        FROM aufnahmen WHERE feldkampagne_id = ?`,
     feldkampagneId,
-    location?.name ?? null,
+    name?.trim() || null,
     location?.lat ?? null,
     location?.lon ?? null,
     utm?.easting ?? null,
@@ -101,9 +104,26 @@ function insertAufnahme(
   ).lastInsertRowId;
 }
 
-/** Creates a new, empty Aufnahme (without Horizonte) inside a Feldkampagne. Returns its id. */
-export function createAufnahme(feldkampagneId: number): number {
-  return insertAufnahme(feldkampagneId, null);
+/** Nummer the next Aufnahme of a Feldkampagne gets (prefills its name). */
+export function nextAufnahmeNummer(feldkampagneId: number): number {
+  return (
+    db.getFirstSync<{ next: number }>(
+      `SELECT COALESCE(MAX(nummer), 0) + 1 AS next
+         FROM aufnahmen WHERE feldkampagne_id = ?`,
+      feldkampagneId,
+    )?.next ?? 1
+  );
+}
+
+/**
+ * Creates a new, empty Aufnahme (without Horizonte) inside a Feldkampagne.
+ * An empty name gives "Aufnahme <nummer>". Returns its id.
+ */
+export function createAufnahme(
+  feldkampagneId: number,
+  name: string | null = null,
+): number {
+  return insertAufnahme(feldkampagneId, name, null);
 }
 
 /**
@@ -118,7 +138,7 @@ export function createAufnahmeAtLocation(
   name: string | null,
   mUeNN: number | null = null,
 ): number {
-  return insertAufnahme(feldkampagneId, { lat, lon, name, mUeNN });
+  return insertAufnahme(feldkampagneId, name, { lat, lon, mUeNN });
 }
 
 /** Returns a single Aufnahme by id. */
@@ -147,8 +167,9 @@ export function saveAufnahmeDetails(id: number, data: AufnahmeDetails) {
 
 /**
  * Restores an imported Aufnahme's exported metadata (status, creation timestamp,
- * name and nummer); createAufnahme sets 'offen', now, no name and the next nummer.
- * A null nummer keeps the one assigned on insert.
+ * name and nummer); createAufnahme sets 'offen', now, a default name and the
+ * next nummer. A null nummer keeps the one assigned on insert; a null name
+ * (exports of older versions) becomes "Aufnahme <nummer>".
  */
 export function setAufnahmeImportMeta(
   id: number,
@@ -161,14 +182,21 @@ export function setAufnahmeImportMeta(
 ) {
   db.runSync(
     `UPDATE aufnahmen
-        SET status = ?, erstellt_am = ?, name = ?, nummer = COALESCE(?, nummer)
+        SET status = ?, erstellt_am = ?, nummer = COALESCE(?, nummer),
+            name = COALESCE(?, 'Aufnahme ' || COALESCE(?, nummer))
       WHERE id = ?`,
     meta.status,
     meta.erstellt_am,
-    meta.name,
+    meta.nummer,
+    meta.name?.trim() || null,
     meta.nummer,
     id,
   );
+}
+
+/** Renames an Aufnahme (does not reopen a closed one: it changes no data). */
+export function renameAufnahme(id: number, name: string) {
+  db.runSync(`UPDATE aufnahmen SET name = ? WHERE id = ?`, name.trim(), id);
 }
 
 /** Marks an Aufnahme as abgeschlossen. */

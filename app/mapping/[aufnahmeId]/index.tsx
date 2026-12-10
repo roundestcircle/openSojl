@@ -13,7 +13,7 @@ import {
   getAufnahme,
   type Aufnahme,
 } from "@/lib/db/aufnahmeQueries";
-import { standortStatus } from "@/lib/db/status";
+import { aufnahmeCloseWarnings, standortStatus } from "@/lib/db/status";
 import { reopenAufnahmeWithHint } from "@/hooks/useReopenOnEdit";
 import {
   addHorizont,
@@ -139,17 +139,7 @@ export default function AufnahmeOverview() {
    * Horizonte) and asks for confirmation, otherwise closes immediately.
    */
   const handleAbschliessen = () => {
-    const warnings: string[] = [];
-    if (standort !== "abgeschlossen") {
-      warnings.push("Standortdaten sind unvollständig.");
-    }
-    const offene = horizonte.filter((h) => h.status !== "vollstaendig");
-    if (horizonte.length === 0) warnings.push("Es gibt keine Horizonte.");
-    else if (offene.length > 0) {
-      warnings.push(
-        `${offene.length} von ${horizonte.length} Horizonten unvollständig.`,
-      );
-    }
+    const warnings = aufnahmeCloseWarnings(standort, horizonte);
     if (warnings.length > 0) setCloseWarnings(warnings);
     else doClose();
   };

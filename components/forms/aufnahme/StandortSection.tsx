@@ -1,11 +1,16 @@
 import { useState } from "react";
-import { View, Text, Alert, type KeyboardTypeOptions } from "react-native";
+import { View, Text, type KeyboardTypeOptions } from "react-native";
 import { Controller, useFormContext } from "react-hook-form";
 import * as Location from "expo-location";
 import { styles } from "@/styles/styles";
 import { latLonToUTM } from "@/lib/geo/utmConversion";
 import Button from "@/components/ui/Button";
 import TextField from "@/components/ui/TextField";
+import { MessageDialog } from "@/components/ui/Dialog";
+import {
+  LOCATION_FAILURE,
+  type LocationFailure,
+} from "@/hooks/useLiveLocation";
 import type { AufnahmeFormData, CoordMode } from "./types";
 
 type CoordField = {
@@ -68,6 +73,9 @@ export default function StandortSection({
   const { control, setValue } = useFormContext<AufnahmeFormData>();
   // Drives the spinner on the GPS button while location is being fetched
   const [locating, setLocating] = useState(false);
+  // Why the GPS fix failed; non-null shows the shared location message
+  const [locationFailure, setLocationFailure] =
+    useState<LocationFailure | null>(null);
 
   /** Requests a GPS fix and fills both coordinate formats. */
   const handleGetLocation = async () => {
@@ -75,7 +83,7 @@ export default function StandortSection({
       setLocating(true);
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") {
-        Alert.alert("Keine Berechtigung", "GPS-Zugriff wurde verweigert.");
+        setLocationFailure("denied");
         return;
       }
       const loc = await Location.getCurrentPositionAsync({
@@ -89,7 +97,7 @@ export default function StandortSection({
       setValue("lat", latitude.toFixed(6));
       setValue("lon", longitude.toFixed(6));
     } catch {
-      Alert.alert("Fehler", "Standort konnte nicht bestimmt werden.");
+      setLocationFailure("error");
     } finally {
       setLocating(false);
     }
@@ -152,6 +160,15 @@ export default function StandortSection({
             value={value}
           />
         )}
+      />
+
+      <MessageDialog
+        visible={locationFailure !== null}
+        title={locationFailure ? LOCATION_FAILURE[locationFailure].title : ""}
+        message={
+          locationFailure ? LOCATION_FAILURE[locationFailure].message : ""
+        }
+        onClose={() => setLocationFailure(null)}
       />
     </>
   );

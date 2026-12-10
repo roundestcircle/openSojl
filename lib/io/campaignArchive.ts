@@ -23,6 +23,7 @@ import {
   HORIZONT_REAL_COLUMNS,
 } from "@/lib/db/columns";
 import { normalizeDecimalText, parseDecimal } from "@/lib/number";
+import { aufnahmeTitle } from "@/lib/text";
 
 // ─── File layout ──────────────────────────────────────────────────────────────
 
@@ -37,14 +38,22 @@ export const CSV_BOM = "﻿";
 export const CSV_DELIMITER = ";";
 
 const KAMPAGNE_COLUMNS = ["name", "status", "erstellt_am"] as const;
+// aufnahme_id links the files; the name is what the app shows (the id is
+// internal and differs from the nummer). aufnahme_name in horizonte.csv is for
+// reading only and ignored by the import.
 const AUFNAHME_META_COLUMNS = [
   "aufnahme_id",
-  "nummer",
   "name",
+  "nummer",
   "erstellt_am",
   "status",
 ] as const;
-const HORIZONT_META_COLUMNS = ["aufnahme_id", "horizont_nr", "status"] as const;
+const HORIZONT_META_COLUMNS = [
+  "aufnahme_id",
+  "aufnahme_name",
+  "horizont_nr",
+  "status",
+] as const;
 
 const KAMPAGNE_STATUS = ["offen", "abgeschlossen"] as const;
 const AUFNAHME_STATUS = ["offen", "abgeschlossen"] as const;
@@ -86,14 +95,23 @@ export function buildKampagneCsv(kampagne: KampagneMeta): string {
 export function buildAufnahmenCsv(aufnahmen: readonly Aufnahme[]): string {
   return toCsv(
     [...AUFNAHME_META_COLUMNS, ...AUFNAHME_DETAIL_COLUMNS],
-    aufnahmen.map((a) => ({ ...a, aufnahme_id: a.id })),
+    aufnahmen.map((a) => ({ ...a, aufnahme_id: a.id, name: aufnahmeTitle(a) })),
   );
 }
 
-export function buildHorizonteCsv(horizonte: readonly Horizont[]): string {
+/** `aufnahmen` supplies the aufnahme_name column (empty for unknown ids). */
+export function buildHorizonteCsv(
+  horizonte: readonly Horizont[],
+  aufnahmen: readonly Aufnahme[] = [],
+): string {
+  const names = new Map(aufnahmen.map((a) => [a.id, aufnahmeTitle(a)]));
   return toCsv(
     [...HORIZONT_META_COLUMNS, ...HORIZONT_DATA_COLUMNS],
-    horizonte.map((h) => ({ ...h, horizont_nr: h.nummer })),
+    horizonte.map((h) => ({
+      ...h,
+      aufnahme_name: names.get(h.aufnahme_id),
+      horizont_nr: h.nummer,
+    })),
   );
 }
 
@@ -106,7 +124,10 @@ export async function packCampaignZip(
     zip.file(KAMPAGNE_CSV, buildKampagneCsv(content.kampagne));
   }
   zip.file(AUFNAHMEN_CSV, buildAufnahmenCsv(content.aufnahmen));
-  zip.file(HORIZONTE_CSV, buildHorizonteCsv(content.horizonte));
+  zip.file(
+    HORIZONTE_CSV,
+    buildHorizonteCsv(content.horizonte, content.aufnahmen),
+  );
   return zip.generateAsync({ type: "uint8array" });
 }
 

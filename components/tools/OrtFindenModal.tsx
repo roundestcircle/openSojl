@@ -9,7 +9,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { styles } from "@/styles/styles";
 import { colors, fontSize, spacing } from "@/styles/theme";
-import Dialog, { dialogText } from "@/components/ui/Dialog";
+import Dialog, { MessageDialog } from "@/components/ui/Dialog";
 import Button from "@/components/ui/Button";
 import {
   haversineMeters,
@@ -17,7 +17,7 @@ import {
   angleDelta,
   formatDistance,
 } from "@/lib/geo/geo";
-import { useLiveLocation } from "@/hooks/useLiveLocation";
+import { LOCATION_FAILURE, useLiveLocation } from "@/hooks/useLiveLocation";
 
 // Duration of the animated catch-up to each new arrow angle.
 const ROTATE_DURATION_MS = 120;
@@ -34,7 +34,10 @@ type Props = {
  * tears its subscriptions down when the modal closes or unmounts.
  */
 export default function OrtFindenModal({ visible, onClose, target }: Props) {
-  const { pos, heading, error } = useLiveLocation(visible);
+  const { pos, heading, status } = useLiveLocation(visible);
+  // A failed start replaces the compass with the shared location message.
+  const failure =
+    status === "denied" || status === "error" ? LOCATION_FAILURE[status] : null;
 
   // Continuous (unwrapped) arrow angle so animations always take the short path.
   const [rotAnim] = useState(() => new Animated.Value(0));
@@ -72,38 +75,48 @@ export default function OrtFindenModal({ visible, onClose, target }: Props) {
   });
 
   return (
-    <Dialog visible={visible} onClose={onClose} title="Ort finden">
-      <View style={localStyles.content}>
-        {error != null ? (
-          <Text style={dialogText}>{error}</Text>
-        ) : pos == null ? (
-          <View style={localStyles.spinner}>
-            <ActivityIndicator color={colors.primary} size="large" />
-            <Text style={styles.hint}>Standort wird ermittelt …</Text>
-          </View>
-        ) : (
-          <>
-            {heading != null ? (
-              <Animated.View style={{ transform: [{ rotate }] }}>
-                <Ionicons
-                  name="arrow-up"
-                  size={120}
-                  color={colors.primary}
-                  accessibilityLabel="Richtung zum Ziel"
-                />
-              </Animated.View>
-            ) : (
-              <Text style={styles.hint}>Kompass nicht verfügbar</Text>
-            )}
-            <Text style={localStyles.distance}>
-              {distance != null ? formatDistance(distance) : "–"}
-            </Text>
-          </>
-        )}
-      </View>
+    <>
+      <MessageDialog
+        visible={visible && failure != null}
+        title={failure?.title ?? ""}
+        message={failure?.message ?? ""}
+        onClose={onClose}
+      />
+      <Dialog
+        visible={visible && failure == null}
+        onClose={onClose}
+        title="Ort finden"
+      >
+        <View style={localStyles.content}>
+          {pos == null ? (
+            <View style={localStyles.spinner}>
+              <ActivityIndicator color={colors.primary} size="large" />
+              <Text style={styles.hint}>Standort wird ermittelt …</Text>
+            </View>
+          ) : (
+            <>
+              {heading != null ? (
+                <Animated.View style={{ transform: [{ rotate }] }}>
+                  <Ionicons
+                    name="arrow-up"
+                    size={120}
+                    color={colors.primary}
+                    accessibilityLabel="Richtung zum Ziel"
+                  />
+                </Animated.View>
+              ) : (
+                <Text style={styles.hint}>Kompass nicht verfügbar</Text>
+              )}
+              <Text style={localStyles.distance}>
+                {distance != null ? formatDistance(distance) : "–"}
+              </Text>
+            </>
+          )}
+        </View>
 
-      <Button title="Schließen" onPress={onClose} />
-    </Dialog>
+        <Button title="Schließen" onPress={onClose} />
+      </Dialog>
+    </>
   );
 }
 

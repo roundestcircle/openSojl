@@ -74,6 +74,22 @@ export function getAufnahmenWithHorizontCount(
   );
 }
 
+/** Number of Aufnahmen of a Feldkampagne that are not abgeschlossen. */
+export function countOffeneAufnahmen(id: number): number {
+  return (
+    db.getFirstSync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM aufnahmen
+        WHERE feldkampagne_id = ? AND status != 'abgeschlossen'`,
+      id,
+    )?.n ?? 0
+  );
+}
+
+/** Renames a Feldkampagne. */
+export function renameFeldkampagne(id: number, name: string) {
+  db.runSync(`UPDATE feldkampagnen SET name = ? WHERE id = ?`, name.trim(), id);
+}
+
 /** Sets a Feldkampagne status to 'abgeschlossen'. */
 export function closeFeldkampagne(id: number) {
   db.runSync(

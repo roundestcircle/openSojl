@@ -112,6 +112,28 @@ export function standortStatus(
   return "leer";
 }
 
+/**
+ * What is still incomplete when an Aufnahme is closed (shown as a warning
+ * before closing); empty when everything is complete.
+ */
+export function aufnahmeCloseWarnings(
+  standort: StandortStatus,
+  horizonte: readonly { status: HorizontStatus }[],
+): string[] {
+  const warnings: string[] = [];
+  if (standort !== "abgeschlossen") {
+    warnings.push("Standortdaten sind unvollständig.");
+  }
+  const offene = horizonte.filter((h) => h.status !== "vollstaendig").length;
+  if (horizonte.length === 0) warnings.push("Es gibt keine Horizonte.");
+  else if (offene > 0) {
+    warnings.push(
+      `${offene} von ${horizonte.length} Horizonten unvollständig.`,
+    );
+  }
+  return warnings;
+}
+
 // ─── Change detection ─────────────────────────────────────────────────────────
 
 /** Comparable form of a stored value: empty → null, nb_fields canonical. */
@@ -148,10 +170,5 @@ export function aufnahmeUserDataChanged(
   before: Partial<AufnahmeDetails>,
   after: Partial<AufnahmeDetails>,
 ): boolean {
-  return changed(
-    AUFNAHME_DETAIL_COLUMNS,
-    NO_COLUMNS,
-    before,
-    after,
-  );
+  return changed(AUFNAHME_DETAIL_COLUMNS, NO_COLUMNS, before, after);
 }

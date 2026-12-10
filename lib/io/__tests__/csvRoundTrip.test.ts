@@ -109,7 +109,8 @@ const horizonte: Horizont[] = [
 const expectedAufnahme = (a: Aufnahme): ParsedAufnahme => ({
   sourceId: String(a.id),
   nummer: a.nummer,
-  name: a.name,
+  // Unnamed Aufnahmen are exported with their default name.
+  name: a.name ?? `Aufnahme ${a.nummer}`,
   erstellt_am: a.erstellt_am,
   status: a.status,
   details: Object.fromEntries(
@@ -168,14 +169,15 @@ describe("CSV export → import round trip", () => {
     const header = (csv: string) => csv.slice(1).split("\r\n")[0].split(";");
     expect(header(buildAufnahmenCsv([]))).toEqual([
       "aufnahme_id",
-      "nummer",
       "name",
+      "nummer",
       "erstellt_am",
       "status",
       ...AUFNAHME_DETAIL_COLUMNS,
     ]);
     expect(header(buildHorizonteCsv([]))).toEqual([
       "aufnahme_id",
+      "aufnahme_name",
       "horizont_nr",
       "status",
       ...HORIZONT_DATA_COLUMNS,
@@ -208,7 +210,9 @@ describe("CSV export → import round trip", () => {
   it("separates fields with ';' and keeps dot decimals", () => {
     const csv = buildHorizonteCsv([horizonte[0]]);
     const [header, row] = csv.slice(1).split("\r\n");
-    expect(header.startsWith("aufnahme_id;horizont_nr;status;")).toBe(true);
+    expect(
+      header.startsWith("aufnahme_id;aufnahme_name;horizont_nr;status;"),
+    ).toBe(true);
     expect(row).toContain(";5.5;");
     expect(row).toContain(";12.5;");
     expect(row).not.toMatch(/\d,\d/);
@@ -220,6 +224,13 @@ describe("CSV export → import round trip", () => {
     expect(JSON.parse(bv.data.nb_fields!)).toEqual(["ph_cacl2"]);
     const [a] = parseAufnahmenCsv(buildAufnahmenCsv([aufnahme1]));
     expect(a.details.nb_fields).toBe('["effektiver_wurzelraum"]');
+  });
+
+  it("names the Aufnahme of each Horizont in horizonte.csv", () => {
+    const csv = buildHorizonteCsv(horizonte, [aufnahme1, aufnahme2]);
+    const rows = csv.slice(1).split("\r\n");
+    expect(rows[1].startsWith('17;"Hang, oben ""Süd""";1;')).toBe(true);
+    expect(rows[2].startsWith('17;"Hang, oben ""Süd""";2;')).toBe(true);
   });
 
   it("omits kampagne.csv for single-Aufnahme exports", async () => {

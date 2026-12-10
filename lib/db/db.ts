@@ -79,6 +79,14 @@ function runDataMigrations() {
     normalizeStoredDecimals();
     db.execSync(`PRAGMA user_version = 1;`);
   }
+  if (version < 2) {
+    // Aufnahmen are named since v2; older ones get their default name.
+    db.execSync(`
+      UPDATE aufnahmen SET name = 'Aufnahme ' || COALESCE(nummer, id)
+       WHERE name IS NULL OR TRIM(name) = '';
+      PRAGMA user_version = 2;
+    `);
+  }
 }
 
 /**

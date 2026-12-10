@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Button, { type ButtonVariant } from "@/components/ui/Button";
+import TextField from "@/components/ui/TextField";
 import { colors, fontSize, radius, spacing } from "@/styles/theme";
 
 type DialogProps = {
@@ -134,6 +135,141 @@ export function ConfirmDialog({
   );
 }
 
+/**
+ * `value` while `visible`, and the last visible value while the dialog fades
+ * out: callers usually clear the state their dialog content comes from when it
+ * closes.
+ */
+function useShownWhileVisible<T>(value: T, visible: boolean): T {
+  const [shown, setShown] = useState(value);
+  if (visible && shown !== value) setShown(value);
+  return visible ? value : shown;
+}
+
+type MessageProps = {
+  visible: boolean;
+  title: string;
+  message: string;
+  onClose: () => void;
+};
+
+/** Information or error message with a single "OK" button. */
+export function MessageDialog({
+  visible,
+  title,
+  message,
+  onClose,
+}: MessageProps) {
+  const shownTitle = useShownWhileVisible(title, visible);
+  const shownMessage = useShownWhileVisible(message, visible);
+  return (
+    <Dialog visible={visible} onClose={onClose} title={shownTitle}>
+      <Text style={dialogText}>{shownMessage}</Text>
+      <View style={localStyles.buttons}>
+        <Button title="OK" onPress={onClose} />
+      </View>
+    </Dialog>
+  );
+}
+
+type TextInputProps = {
+  visible: boolean;
+  title: string;
+  /** Value the input starts with each time the dialog opens. */
+  initialValue?: string;
+  placeholder?: string;
+  confirmLabel: string;
+  /** Called with the trimmed text; the button is disabled while it is empty. */
+  onSubmit: (value: string) => void;
+  onCancel: () => void;
+};
+
+/** Asks for one line of text, e.g. a name. The prefilled text is selected. */
+export function TextInputDialog({
+  visible,
+  title,
+  initialValue = "",
+  placeholder,
+  confirmLabel,
+  onSubmit,
+  onCancel,
+}: TextInputProps) {
+  const [value, setValue] = useState(initialValue);
+  // Reset the input whenever the dialog opens (state adjusted during render).
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) setValue(initialValue);
+  }
+  const shownTitle = useShownWhileVisible(title, visible);
+  const trimmed = value.trim();
+  const submit = () => {
+    if (trimmed) onSubmit(trimmed);
+  };
+
+  return (
+    <Dialog visible={visible} onClose={onCancel} title={shownTitle}>
+      <TextField
+        style={localStyles.input}
+        placeholder={placeholder}
+        value={value}
+        onChangeText={setValue}
+        autoFocus
+        selectTextOnFocus
+        returnKeyType="done"
+        onSubmitEditing={submit}
+      />
+      <View style={localStyles.buttons}>
+        <Button title={confirmLabel} onPress={submit} disabled={!trimmed} />
+        <Button title="Abbrechen" variant="neutral" onPress={onCancel} />
+      </View>
+    </Dialog>
+  );
+}
+
+/** One choice of a {@link MenuDialog}. */
+export type MenuItem = {
+  label: string;
+  /** Smaller text below the label. */
+  description?: string;
+  icon?: ComponentProps<typeof Button>["icon"];
+  /** Button colour; outlined by default. */
+  variant?: ButtonVariant;
+  onPress: () => void;
+};
+
+type MenuProps = {
+  visible: boolean;
+  title: string;
+  items: readonly MenuItem[];
+  onClose: () => void;
+};
+
+/**
+ * List of choices, e.g. the long-press menu of a row. Pressing an item only
+ * calls its `onPress`; the caller closes the menu. Keep `title` and `items`
+ * while `visible` turns false, so the card does not empty while fading out.
+ */
+export function MenuDialog({ visible, title, items, onClose }: MenuProps) {
+  return (
+    <Dialog visible={visible} onClose={onClose} title={title} closeIcon>
+      <View style={localStyles.buttons}>
+        {items.map((item) => (
+          <Button
+            key={item.label}
+            title={item.label}
+            description={item.description}
+            icon={item.icon}
+            variant={item.variant ?? "outline"}
+            size="lg"
+            onPress={item.onPress}
+          />
+        ))}
+      </View>
+    </Dialog>
+  );
+}
+
 const localStyles = StyleSheet.create({
   overlay: {
     flex: 1,
@@ -191,6 +327,9 @@ const localStyles = StyleSheet.create({
   buttons: {
     gap: 10,
     marginTop: spacing.sm,
+  },
+  input: {
+    fontSize: fontSize.lg,
   },
   text: {
     fontSize: fontSize.base,

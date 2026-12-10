@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useState } from "react";
-import { View, Text, FlatList, Alert } from "react-native";
+import { View, Text, FlatList, Alert, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import {
   router,
@@ -14,28 +14,45 @@ import {
   formatDistance,
 } from "@/lib/geo/geo";
 import { storedLatLon } from "@/lib/geo/coordinates";
-import { useLiveLocation } from "@/hooks/useLiveLocation";
+import {
+  LOCATION_FAILURE,
+  useLiveLocation,
+  type LocationFailure,
+} from "@/hooks/useLiveLocation";
 import { styles } from "@/styles/styles";
-import { colors } from "@/styles/theme";
+import { colors, spacing } from "@/styles/theme";
 import {
   getAufnahmenWithHorizontCount,
   getFeldkampagne,
   closeFeldkampagne,
   reopenFeldkampagneIfClosed,
 } from "@/lib/db/feldkampagneQueries";
-import { showHint } from "@/hooks/useReopenOnEdit";
+import { reopenAufnahmeWithHint, showHint } from "@/hooks/useReopenOnEdit";
+import { useMenuTarget } from "@/hooks/useMenuTarget";
 import StatusBadge from "@/components/ui/StatusBadge";
 import NavRow from "@/components/ui/NavRow";
 import Button from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/Dialog";
-import { aufnahmeTitle, count } from "@/lib/text";
+import {
+  ConfirmDialog,
+  MenuDialog,
+  MessageDialog,
+  TextInputDialog,
+  type MenuItem,
+} from "@/components/ui/Dialog";
+import { HelpButton, useInstruction } from "@/components/ui/Instruction";
+import { aufnahmeTitle, count, defaultAufnahmeName } from "@/lib/text";
 import { formatDate } from "@/lib/formatDate";
 import { exportAufnahmeAsZip, exportKampagneAsZip } from "@/lib/io/csvExport";
 import {
+  closeAufnahme,
   createAufnahme,
   deleteAufnahme,
+  nextAufnahmeNummer,
+  renameAufnahme,
   type Aufnahme,
 } from "@/lib/db/aufnahmeQueries";
+import { getHorizonteForAufnahme } from "@/lib/db/horizontQueries";
+import { aufnahmeCloseWarnings, standortStatus } from "@/lib/db/status";
 
 // Extends Aufnahme with a derived horizon count used in the list subtitle
 type AufnahmeRow = Aufnahme & { horizontCount: number };
@@ -60,6 +77,10 @@ function nextNearIds(
   return ids;
 }
 
+const TRACKING_INSTRUCTION =
+  "„Standort verfolgen“ zeigt dir den Weg zu den Aufnahmen dieser Kampagne. Solange die Verfolgung läuft, steht in jeder Zeile die Entfernung zur Aufnahme, und ein Pfeil zeigt in ihre Richtung. Aufnahmen in deiner Nähe (unter 5 m, bei ungenauem GPS im Rahmen der GPS-Genauigkeit) werden grün hervorgehoben.\n\n" +
+  "Dafür müssen GPS bzw. die Ortungsdienste eingeschaltet sein und die App muss auf den Standort zugreifen dürfen. Es funktioniert nur für Aufnahmen mit Koordinaten (aus einer GPX-Datei oder in den Standortdaten eingetragen); bei den übrigen steht „Keine Standortdaten vorhanden“. Beim Verlassen der Kampagne endet die Verfolgung.";
+
 // Per-row compass: light heading smoothing, list re-render only on changes of
 // at least this many degrees.
 const ROW_HEADING_SMOOTHING = 0.2;
@@ -69,6 +90,8 @@ const ROW_HEADING_THRESHOLD_DEG = 2;
  * Campaign detail screen.
  * Lists all Aufnahmen in a campaign with their horizon count and status badge.
  * Provides per-Aufnahme ZIP export, campaign-wide ZIP export, and campaign close flow.
+ * Long-pressing a row opens a menu (Umbenennen / Abschließen or Wieder öffnen /
+ * Löschen); "Neue Aufnahme" asks for a name first.
  */
 export default function SessionDetailScreen() {
   const { kampagneId } = useLocalSearchParams<{ kampagneId: string }>();
@@ -85,16 +108,35 @@ export default function SessionDetailScreen() {
   const [exportingCampaign, setExportingCampaign] = useState(false);
   // Aufnahme queued for deletion; non-null triggers the delete confirmation modal
   const [deleteTarget, setDeleteTarget] = useState<AufnahmeRow | null>(null);
+  // Aufnahme whose long-press menu is open
+  const menu = useMenuTarget<AufnahmeRow>();
+  // Aufnahme being renamed; non-null opens the name dialog
+  const [renameTarget, setRenameTarget] = useState<AufnahmeRow | null>(null);
+  // Prefilled name of the Aufnahme being created; non-null opens the name dialog
+  const [newName, setNewName] = useState<string | null>(null);
+  // Incomplete Aufnahme to close from the menu, with what is missing
+  const [closeTarget, setCloseTarget] = useState<{
+    aufnahme: AufnahmeRow;
+    warnings: string[];
+  } | null>(null);
+  const trackingHelp = useInstruction(
+    "trackingDontShowAgain",
+    TRACKING_INSTRUCTION,
+    "Standort verfolgen",
+  );
   // Whether to show the "still open Aufnahmen" warning before closing the campaign
   const [showOffeneWarnung, setShowOffeneWarnung] = useState(false);
   // Whether the live proximity detector is active
   const [tracking, setTracking] = useState(false);
+  // Why starting the proximity detector failed; non-null shows the message
+  const [locationFailure, setLocationFailure] =
+    useState<LocationFailure | null>(null);
   const { pos: currentPos, heading } = useLiveLocation(tracking, {
     headingSmoothing: ROW_HEADING_SMOOTHING,
     headingThresholdDeg: ROW_HEADING_THRESHOLD_DEG,
-    onError: (_status, message) => {
+    onError: (status) => {
       setTracking(false);
-      Alert.alert("Standort nicht verfügbar", message);
+      setLocationFailure(status);
     },
   });
 
@@ -109,6 +151,11 @@ export default function SessionDetailScreen() {
   const targets = useMemo(
     () => aufnahmen.map((a) => ({ id: a.id, ll: storedLatLon(a) })),
     [aufnahmen],
+  );
+  // Aufnahmen without coordinates, marked in their row while tracking.
+  const unlocated = useMemo(
+    () => new Set(targets.filter((t) => !t.ll).map((t) => t.id)),
+    [targets],
   );
 
   // Distance and bearing to every located Aufnahme while tracking.
@@ -211,6 +258,70 @@ export default function SessionDetailScreen() {
     router.dismissTo("/mapping");
   };
 
+  /** Creates a named Aufnahme (reopening a closed Kampagne) and opens it. */
+  const handleCreateAufnahme = (name: string) => {
+    setNewName(null);
+    // Adding an Aufnahme reopens a closed Kampagne.
+    if (reopenFeldkampagneIfClosed(id)) {
+      showHint("Kampagne wieder geöffnet");
+    }
+    const aufnahmeId = createAufnahme(id, name);
+    router.push(`/mapping/${aufnahmeId}`);
+  };
+
+  /**
+   * Closes an Aufnahme from the menu; like the Aufnahme screen, warns first
+   * when Standortdaten or Horizonte are incomplete.
+   */
+  const handleCloseAufnahme = (a: AufnahmeRow) => {
+    const warnings = aufnahmeCloseWarnings(
+      standortStatus(a),
+      getHorizonteForAufnahme(a.id),
+    );
+    if (warnings.length > 0) {
+      setCloseTarget({ aufnahme: a, warnings });
+    } else {
+      closeAufnahme(a.id);
+      reload();
+    }
+  };
+
+  /** Long-press menu of the Aufnahme `a`; every item closes the menu first. */
+  const rowMenuItems = (a: AufnahmeRow): MenuItem[] => {
+    const run = (action: () => void) => () => {
+      menu.close();
+      action();
+    };
+    return [
+      {
+        label: "Umbenennen",
+        icon: "create-outline",
+        onPress: run(() => setRenameTarget(a)),
+      },
+      a.status === "abgeschlossen"
+        ? {
+            label: "Wieder öffnen",
+            icon: "lock-open-outline",
+            onPress: run(() => {
+              // Also reopens a closed Kampagne (with a hint).
+              reopenAufnahmeWithHint(a.id);
+              reload();
+            }),
+          }
+        : {
+            label: "Abschließen",
+            icon: "checkmark-done",
+            onPress: run(() => handleCloseAufnahme(a)),
+          },
+      {
+        label: "Löschen",
+        icon: "trash-outline",
+        variant: "danger",
+        onPress: run(() => setDeleteTarget(a)),
+      },
+    ];
+  };
+
   /**
    * Permanently deletes the targeted Aufnahme (and its Horizonte via CASCADE),
    * then refreshes the list.
@@ -246,6 +357,9 @@ export default function SessionDetailScreen() {
             formatDate(item.erstellt_am),
             count(item.horizontCount, "Horizont", "Horizonte"),
             rowNav && `${formatDistance(rowNav.distance)} entfernt`,
+            tracking &&
+              unlocated.has(item.id) &&
+              "Keine Standortdaten vorhanden",
           ]
             .filter(Boolean)
             .join(" · ");
@@ -268,7 +382,7 @@ export default function SessionDetailScreen() {
               highlighted={near.ids.has(item.id)}
               badge={<StatusBadge status={item.status} />}
               onPress={() => router.push(`/mapping/${item.id}`)}
-              onLongPress={() => setDeleteTarget(item)}
+              onLongPress={() => menu.show(item)}
               action={{
                 label: "ZIP",
                 accessibilityLabel: "Aufnahme als ZIP exportieren",
@@ -280,26 +394,29 @@ export default function SessionDetailScreen() {
         }}
       />
 
+      {trackingHelp.modal}
+
       <View style={styles.bottomBar}>
-        <Button
-          title={tracking ? "Standortverfolgung stoppen" : "Standort verfolgen"}
-          icon="navigate"
-          variant={tracking ? "filled" : "outline"}
-          size="lg"
-          onPress={() => setTracking((t) => !t)}
-        />
+        <View style={localStyles.row}>
+          <Button
+            title={
+              tracking ? "Standortverfolgung stoppen" : "Standort verfolgen"
+            }
+            icon="navigate"
+            variant={tracking ? "filled" : "outline"}
+            size="lg"
+            style={localStyles.grow}
+            onPress={() => setTracking((t) => !t)}
+          />
+          <HelpButton onPress={trackingHelp.show} />
+        </View>
         <Button
           title="Neue Aufnahme"
           icon="add"
           variant="outline"
-          onPress={() => {
-            // Adding an Aufnahme reopens a closed Kampagne.
-            if (reopenFeldkampagneIfClosed(id)) {
-              showHint("Kampagne wieder geöffnet");
-            }
-            const aufnahmeId = createAufnahme(id);
-            router.push(`/mapping/${aufnahmeId}`);
-          }}
+          onPress={() =>
+            setNewName(defaultAufnahmeName(nextAufnahmeNummer(id)))
+          }
         />
         <Button
           title="Kampagne beenden"
@@ -327,19 +444,82 @@ export default function SessionDetailScreen() {
         onCancel={() => setShowOffeneWarnung(false)}
       />
 
+      <TextInputDialog
+        visible={newName !== null}
+        title="Neue Aufnahme"
+        initialValue={newName ?? ""}
+        placeholder="Name der Aufnahme"
+        confirmLabel="Erstellen"
+        onSubmit={handleCreateAufnahme}
+        onCancel={() => setNewName(null)}
+      />
+
+      <MenuDialog
+        visible={menu.open}
+        title={menu.target ? aufnahmeTitle(menu.target) : ""}
+        items={menu.target ? rowMenuItems(menu.target) : []}
+        onClose={menu.close}
+      />
+
+      <TextInputDialog
+        visible={renameTarget !== null}
+        title="Aufnahme umbenennen"
+        initialValue={renameTarget ? aufnahmeTitle(renameTarget) : ""}
+        placeholder="Name der Aufnahme"
+        confirmLabel="Umbenennen"
+        onSubmit={(name) => {
+          if (renameTarget) renameAufnahme(renameTarget.id, name);
+          setRenameTarget(null);
+          reload();
+        }}
+        onCancel={() => setRenameTarget(null)}
+      />
+
+      <ConfirmDialog
+        visible={closeTarget !== null}
+        title="Aufnahme unvollständig"
+        message={`${closeTarget?.warnings.join("\n")}\n\nTrotzdem abschließen?`}
+        confirmLabel="Trotzdem abschließen"
+        onConfirm={() => {
+          if (closeTarget) closeAufnahme(closeTarget.aufnahme.id);
+          setCloseTarget(null);
+          reload();
+        }}
+        onCancel={() => setCloseTarget(null)}
+      />
+
       <ConfirmDialog
         visible={deleteTarget !== null}
         title="Aufnahme löschen"
         message={
           deleteTarget?.horizontCount
-            ? `Diese Aufnahme enthält ${count(deleteTarget.horizontCount, "Horizont", "Horizonte")}, die ebenfalls gelöscht werden. Trotzdem löschen?`
-            : "Aufnahme löschen?"
+            ? `„${aufnahmeTitle(deleteTarget)}“ enthält ${count(deleteTarget.horizontCount, "Horizont", "Horizonte")}, die ebenfalls gelöscht werden. Trotzdem löschen?`
+            : `„${deleteTarget ? aufnahmeTitle(deleteTarget) : ""}“ löschen?`
         }
         confirmLabel="Löschen"
         tone="danger"
         onConfirm={confirmDelete}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      <MessageDialog
+        visible={locationFailure !== null}
+        title={locationFailure ? LOCATION_FAILURE[locationFailure].title : ""}
+        message={
+          locationFailure ? LOCATION_FAILURE[locationFailure].message : ""
+        }
+        onClose={() => setLocationFailure(null)}
+      />
     </View>
   );
 }
+
+const localStyles = StyleSheet.create({
+  row: {
+    flexDirection: "row",
+    gap: spacing.sm,
+  },
+  grow: {
+    flex: 1,
+  },
+});

@@ -27,7 +27,10 @@ export async function pickAndImportGpx(): Promise<{
       "text/xml",
       "application/octet-stream",
     ],
-    copyToCacheDirectory: true,
+    // Read the picked content:// URI directly. A copy in the cache would land
+    // outside the project sandbox in Expo Go and be rejected with "Missing
+    // 'READ' permission".
+    copyToCacheDirectory: false,
     multiple: false,
   });
   if (picked.canceled || !picked.assets?.length) return null;

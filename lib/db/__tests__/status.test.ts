@@ -1,6 +1,7 @@
 import type { HorizontData } from "@/lib/db/horizontQueries";
 import {
   HORIZONT_REQUIRED_FOR_VOLLSTAENDIG,
+  aufnahmeCloseWarnings,
   aufnahmeUserDataChanged,
   horizontStatus,
   horizontUserDataChanged,
@@ -115,5 +116,32 @@ describe("user data change detection", () => {
     expect(aufnahmeUserDataChanged(before, { ...before, m_ue_nn: 351 })).toBe(
       true,
     );
+  });
+});
+
+describe("aufnahmeCloseWarnings", () => {
+  it("is empty when everything is complete", () => {
+    expect(
+      aufnahmeCloseWarnings("abgeschlossen", [{ status: "vollstaendig" }]),
+    ).toEqual([]);
+  });
+
+  it("lists incomplete Standortdaten and Horizonte", () => {
+    expect(
+      aufnahmeCloseWarnings("begonnen", [
+        { status: "vollstaendig" },
+        { status: "angefangen" },
+        { status: "leer" },
+      ]),
+    ).toEqual([
+      "Standortdaten sind unvollständig.",
+      "2 von 3 Horizonten unvollständig.",
+    ]);
+  });
+
+  it("warns when there are no Horizonte", () => {
+    expect(aufnahmeCloseWarnings("abgeschlossen", [])).toEqual([
+      "Es gibt keine Horizonte.",
+    ]);
   });
 });

@@ -7,6 +7,7 @@ import {
 } from "@/lib/db/feldkampagneQueries";
 import type { Aufnahme } from "@/lib/db/aufnahmeQueries";
 import { packCampaignZip, type CampaignExport } from "@/lib/io/campaignArchive";
+import { aufnahmeTitle } from "@/lib/text";
 
 // ─── Shared internals ─────────────────────────────────────────────────────────
 
@@ -42,8 +43,8 @@ export async function exportAufnahmeAsZip(aufnahme: Aufnahme): Promise<void> {
       aufnahmen: [aufnahme],
       horizonte: getHorizonteForAufnahme(aufnahme.id),
     },
-    `aufnahme_${aufnahme.id}_${sanitizeDate(aufnahme.erstellt_am)}`,
-    `Aufnahme ${aufnahme.id} exportieren`,
+    `aufnahme_${sanitizeFileName(aufnahmeTitle(aufnahme))}_${sanitizeDate(aufnahme.erstellt_am)}`,
+    `„${aufnahmeTitle(aufnahme)}“ exportieren`,
   );
 }
 
@@ -69,12 +70,16 @@ export async function exportKampagneAsZip(
       aufnahmen,
       horizonte: aufnahmen.flatMap((a) => getHorizonteForAufnahme(a.id)),
     },
-    `kampagne_${kampagneName.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
-    `Kampagne "${kampagneName}" exportieren`,
+    `kampagne_${sanitizeFileName(kampagneName)}`,
+    `Kampagne „${kampagneName}“ exportieren`,
   );
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function sanitizeFileName(name: string): string {
+  return name.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
 
 function sanitizeDate(datetime: string): string {
   return datetime.replace(" ", "_").replace(/:/g, "-");

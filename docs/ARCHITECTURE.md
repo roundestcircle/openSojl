@@ -49,17 +49,17 @@ und `lib/color/munsellLookup` ist frei von React/Expo und deshalb unit-testbar.
 
 ## Routen
 
-| Route                                 | Inhalt                                                                                        |
-| ------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `/`                                   | Startseite, ZIP-/GPX-Import                                                                   |
-| `/mapping`                            | Liste der Feldkampagnen                                                                       |
-| `/mapping/kampagne/[kampagneId]`      | Aufnahmen einer Kampagne, Export, „Standort verfolgen“ (Näherung ≥ 5 m bzw. GPS-Genauigkeit)  |
-| `/mapping/[aufnahmeId]`               | Aufnahme: Horizontliste, Status, „Ort finden“                                                 |
-| `/mapping/[aufnahmeId]/standort`      | Standortdaten (`AufnahmeForm`)                                                                |
-| `/mapping/[aufnahmeId]/horizont/[nr]` | Horizont (`HorizontForm`)                                                                     |
-| `/tools`                              | Übersicht der Kartierungsunterstützung                                                        |
-| `/tools/<tool>`                       | `bodenfarbe`, `anteil` – dünne Wrapper um `components/tools/*`                                |
-| `/about`                              | Projektinfo + Funktionsweise der Tools                                                        |
+| Route                                 | Inhalt                                                                                       |
+| ------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `/`                                   | Startseite                                                                                   |
+| `/mapping`                            | Liste der Feldkampagnen; „Kampagne starten oder laden“ (leer, GPX-, ZIP-Import)              |
+| `/mapping/kampagne/[kampagneId]`      | Aufnahmen einer Kampagne, Export, „Standort verfolgen“ (Näherung ≥ 5 m bzw. GPS-Genauigkeit) |
+| `/mapping/[aufnahmeId]`               | Aufnahme: Horizontliste, Status, „Ort finden“                                                |
+| `/mapping/[aufnahmeId]/standort`      | Standortdaten (`AufnahmeForm`)                                                               |
+| `/mapping/[aufnahmeId]/horizont/[nr]` | Horizont (`HorizontForm`)                                                                    |
+| `/tools`                              | Übersicht der Kartierungsunterstützung                                                       |
+| `/tools/<tool>`                       | `bodenfarbe`, `anteil` – dünne Wrapper um `components/tools/*`                               |
+| `/about`                              | Projektinfo + Funktionsweise der Tools                                                       |
 
 Jeder Bereich (`mapping/`, `tools/`) hat einen eigenen Stack-Navigator in `_layout.tsx`.
 
@@ -78,7 +78,9 @@ feldkampagnen 1 ── n aufnahmen 1 ── n horizonte
 
 - **feldkampagnen** – Name, Erstelldatum, Status (`offen`/`abgeschlossen`).
 - **aufnahmen** – Koordinaten (GPS + UTM), Profil-, Standort-, Klima- und
-  erweiterte Felder, `name` (z. B. GPX-Wegpunktname), Status.
+  erweiterte Felder, `name` (angezeigter Name: beim Anlegen abgefragt, vorbelegt
+  „Aufnahme N“, bei GPX der Wegpunktname; `aufnahmeTitle` in `lib/text.ts`),
+  Status. `id` ist nur der interne Schlüssel (CSV: `aufnahme_id`).
 - **horizonte** – Felder des Aufnahmeformblatts (nur Eingaben, keine berechneten
   Werte), `probennummern` als JSON-String, Status
   (`leer`/`angefangen`/`vollstaendig`, abgeleitet in `horizontStatus()` in
